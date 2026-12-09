@@ -43,7 +43,7 @@ func (http *httpInternalAPI) WithErrorHandler(handler ErrorHandler) *httpInterna
 }
 
 func (http *httpInternalAPI) SetRoutes(route *fiber.App) {
-	route.Post("/api/access/v1/internalAPI", http.serveBatch)
-	route.Post("/api/access/v1/internalAPI/setRole", http.serveSetRole)
-	route.Post("/api/access/v1/internalAPI/getRole", http.serveGetRole)
+	route.Post("/internalAPI", http.serveBatch)
+	route.Post("/internalAPI/setRole", http.serveSetRole)
+	route.Post("/internalAPI/getRole", http.serveGetRole)
 }

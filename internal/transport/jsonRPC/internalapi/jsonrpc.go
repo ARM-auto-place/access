@@ -2,9 +2,8 @@
 package internalapi
 
 import (
+	"context"
 	"encoding/json"
-	"strings"
-	"sync"
 
 	"github.com/gofiber/fiber/v2"
 )
@@ -60,87 +59,13 @@ func (responses *jsonrpcResponses) append(response *baseJsonRPC) {
 		*responses = append(*responses, response)
 	}
 }
-func (srv *Server) serveBatch(ctx *fiber.Ctx) (err error) {
 
-	var single bool
-	var requests []baseJsonRPC
-	methodHTTP := ctx.Method()
-	if methodHTTP != fiber.MethodPost {
-		ctx.Response().SetStatusCode(fiber.StatusMethodNotAllowed)
-		if _, err = ctx.WriteString("only POST method supported"); err != nil {
-			return
-		}
-		return
-	}
-	if err = json.Unmarshal(ctx.Body(), &requests); err != nil {
-		var request baseJsonRPC
-		if err = json.Unmarshal(ctx.Body(), &request); err != nil {
-			return sendResponse(ctx, makeErrorResponseJsonRPC([]byte("\"0\""), parseError, "request body could not be decoded: "+err.Error(), nil))
-		}
-		single = true
-		requests = append(requests, request)
-	}
-	if single {
-		return sendResponse(ctx, srv.doSingleBatch(ctx, requests[0]))
-	}
-	return sendResponse(ctx, srv.doBatch(ctx, requests))
-}
-func (srv *Server) doBatch(ctx *fiber.Ctx, requests []baseJsonRPC) (responses jsonrpcResponses) {
-
-	if len(requests) > srv.maxBatchSize {
-		responses.append(makeErrorResponseJsonRPC(nil, invalidRequestError, "batch size exceeded", nil))
-		return
-	}
-	if strings.EqualFold(ctx.Get("X-Sync-On"), "true") {
-		for _, request := range requests {
-			response := srv.doSingleBatch(ctx, request)
-			if request.ID != nil {
-				responses.append(response)
-			}
-		}
-		return
-	}
-	var wg sync.WaitGroup
-	batchSize := srv.maxParallelBatch
-	if len(requests) < batchSize {
-		batchSize = len(requests)
-	}
-	callCh := make(chan baseJsonRPC, batchSize)
-	responses = make(jsonrpcResponses, 0, len(requests))
-	for i := 0; i < batchSize; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for request := range callCh {
-				response := srv.doSingleBatch(ctx, request)
-				if request.ID != nil {
-					responses.append(response)
-				}
-			}
-		}()
-	}
-	for idx := range requests {
-		callCh <- requests[idx]
-	}
-	close(callCh)
-	wg.Wait()
-	return
-}
-func (srv *Server) doSingleBatch(ctx *fiber.Ctx, request baseJsonRPC) (response *baseJsonRPC) {
-
-	methodNameOrigin := request.Method
-	method := strings.ToLower(request.Method)
-	switch method {
-	case "internalapi.setrole":
-		return srv.httpInternalAPI.setRole(ctx, request)
-	case "internalapi.getrole":
-		return srv.httpInternalAPI.getRole(ctx, request)
-	default:
-		return makeErrorResponseJsonRPC(request.ID, methodNotFoundError, "invalid method '"+methodNameOrigin+"'", nil)
-	}
+type batchJob struct {
+	idx     int
+	request baseJsonRPC
 }
 
-type methodJsonRPC func(ctx *fiber.Ctx, requestBase baseJsonRPC) (responseBase *baseJsonRPC)
+type methodJsonRPC func(userCtx context.Context, ftx *fiber.Ctx, requestBase baseJsonRPC) (responseBase *baseJsonRPC)
 
 func makeErrorResponseJsonRPC(id idJsonRPC, code int, msg string, data interface{}) *baseJsonRPC {
 

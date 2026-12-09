@@ -3,7 +3,6 @@ package transport
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"strconv"
 	"time"
@@ -11,6 +10,7 @@ import (
 	"github.com/ARM-auto-place/access/pkg/client/transport/cb"
 	"github.com/ARM-auto-place/access/pkg/client/transport/hasher"
 	"github.com/ARM-auto-place/access/pkg/client/transport/jsonrpc"
+	errors "github.com/pkg/errors"
 )
 
 type ClientJsonRPC struct {
@@ -58,7 +58,7 @@ func (cli *ClientJsonRPC) proceedResponse(ctx context.Context, callMethod func(r
 			if cli.errorDecoder != nil {
 				err = cli.errorDecoder(rpcResponse.Error.Raw())
 			} else {
-				err = fmt.Errorf(rpcResponse.Error.Message)
+				err = errors.New(rpcResponse.Error.Message)
 			}
 			return
 		}
