@@ -7,4 +7,4 @@ linters:
       - generated
       - vendor
       - 'internal/transport/.*'
-      - 'pkg/client/.*'
+      - 'pkg/client/transport'
