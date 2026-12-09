@@ -44,7 +44,7 @@ func (f *Factory) Wrap(err error, publicReason string) *Error {
 		result.rpcCode = existing.rpcCode
 		result.publicText = existing.publicText
 		for reason, detail := range existing.Cause {
-			result.addCause(reason, detail)
+			result=result.addCause(reason, detail)
 		}
 	}
 	return result.WithWrapped(err, publicReason)
@@ -82,7 +82,7 @@ func (e *Error) GetPublicMessage() string      { return e.ErrorText }
 func (e *Error) WithWrapped(err error, publicReason string) *Error {
 	if err != nil {
 		e.wrap = err
-		e.addCause(publicReason, err.Error())
+		e = e.addCause(publicReason, err.Error())
 	}
 	return e
 }
