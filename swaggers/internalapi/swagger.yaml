@@ -2,7 +2,7 @@ openapi: 3.0.0
 servers:
     - {}
 paths:
-    /api/access/v1/internalAPI/getRole:
+    /internalAPI/getRole:
         post:
             tags:
                 - InternalAPI
@@ -81,7 +81,7 @@ paths:
                                         jsonrpc:
                                             type: string
                                             example: "2.0"
-    /api/access/v1/internalAPI/setRole:
+    /internalAPI/setRole:
         post:
             tags:
                 - InternalAPI

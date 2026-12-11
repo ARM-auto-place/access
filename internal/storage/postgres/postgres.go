@@ -28,15 +28,23 @@ func NewAccessStorage(logger zerolog.Logger, connectManager ConnectManager) Acce
 	}
 }
 
-func (s *storage) SetRole(ctx context.Context, userID uuid.UUID, role string) (err error) {
+func (s *storage) SetRole(ctx context.Context, userID uuid.UUID, role string) error {
 	masterConn := s.connectManager.GetMasterConn()
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
-	_, err = masterConn.Exec(ctx, sqlUpsertRole, userID, role)
+	err := pgx.BeginTxFunc(ctx, masterConn, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		// user_id is not unique. Lock before the write so its snapshot sees the previous writer's commit.
+		if _, err := tx.Exec(ctx, sqlLockUserRole, userID); err != nil {
+			return fmt.Errorf("lock user role: %w", err)
+		}
+		_, err := tx.Exec(ctx, sqlUpsertRole, userID, role)
+		return err
+	})
 	if err != nil {
 		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23503" && pgErr.TableName == "users_role" {
+		if errors.As(err, &pgErr) && pgErr.Code == "23503" &&
+			pgErr.SchemaName == "users" && pgErr.TableName == "user_role" {
 			return commonErrors.ErrUserNotFound
 		}
 		return fmt.Errorf("SetRole: postgresql: %w", err)
