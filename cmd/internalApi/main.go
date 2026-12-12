@@ -38,7 +38,7 @@ func main() {
 		return
 	}
 	defer connectManager.Close()
-	accessStorage := postgres.NewAccessStorage(logger, connectManager)
+	accessStorage := postgres.NewAccessStorage(connectManager.GetMasterConn())
 
 	// ristretto
 	roleCache, err := cache.NewRoleCache(logger, cfg.Cache)

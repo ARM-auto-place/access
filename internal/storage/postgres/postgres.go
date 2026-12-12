@@ -11,32 +11,28 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/rs/zerolog"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 var defaultTimeout = 5 * time.Second
 
 type storage struct {
-	connectManager ConnectManager
-	logger         zerolog.Logger
+	pool *pgxpool.Pool
 }
 
-func NewAccessStorage(logger zerolog.Logger, connectManager ConnectManager) AccessStorage {
-	return &storage{
-		connectManager: connectManager,
-		logger:         logger,
-	}
+func NewAccessStorage(pool *pgxpool.Pool) AccessStorage {
+	return &storage{pool: pool}
 }
 
-func (s *storage) SetRole(ctx context.Context, userID uuid.UUID, role string) (err error) {
-	masterConn := s.connectManager.GetMasterConn()
+func (s *storage) SetRole(ctx context.Context, userID uuid.UUID, role string) error {
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
-	_, err = masterConn.Exec(ctx, sqlUpsertRole, userID, role)
+	_, err := s.pool.Exec(ctx, sqlUpsertRole, userID, role)
 	if err != nil {
 		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23503" && pgErr.TableName == "users_role" {
+		if errors.As(err, &pgErr) && pgErr.Code == "23503" &&
+			pgErr.SchemaName == "users" && pgErr.TableName == "user_role" {
 			return commonErrors.ErrUserNotFound
 		}
 		return fmt.Errorf("SetRole: postgresql: %w", err)
@@ -45,12 +41,11 @@ func (s *storage) SetRole(ctx context.Context, userID uuid.UUID, role string) (e
 }
 
 func (s *storage) GetRole(ctx context.Context, userID uuid.UUID) (string, error) {
-	masterConn := s.connectManager.GetMasterConn()
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
 	var role string
-	err := masterConn.QueryRow(ctx, sqlSelectRole, userID).Scan(&role)
+	err := s.pool.QueryRow(ctx, sqlSelectRole, userID).Scan(&role)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "", commonErrors.ErrRoleNotFound
@@ -65,8 +60,7 @@ func (s *storage) WalkRoles(ctx context.Context, limit int, consume func([]model
 		return fmt.Errorf("WalkRoles: limit must be positive")
 	}
 
-	masterConn := s.connectManager.GetMasterConn()
-	tx, err := masterConn.BeginTx(ctx, pgx.TxOptions{
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{
 		IsoLevel:   pgx.RepeatableRead,
 		AccessMode: pgx.ReadOnly,
 	})
