@@ -2,11 +2,10 @@
 package internalapi
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
-	"sync"
 
-	"github.com/ARM-auto-place/access/internal/transport/jsonRPC/internalapi/context"
 	"github.com/gofiber/fiber/v2"
 	"github.com/rs/zerolog/log"
 )
@@ -14,25 +13,14 @@ import (
 func (http *httpInternalAPI) serveSetRole(ctx *fiber.Ctx) (err error) {
 	return http._serveMethod(ctx, "setrole", http.setRole)
 }
-func (http *httpInternalAPI) setRole(ctx *fiber.Ctx, requestBase baseJsonRPC) (responseBase *baseJsonRPC) {
+func (http *httpInternalAPI) setRole(userCtx context.Context, ftx *fiber.Ctx, requestBase baseJsonRPC) (responseBase *baseJsonRPC) {
 
 	var err error
 	var request requestInternalAPISetRole
 	var response responseInternalAPISetRole
 
-	methodCtx := ctx.UserContext()
-	methodCtx = log.Ctx(methodCtx).With().Str("method", "internalAPI.setRole").Logger().WithContext(methodCtx)
+	methodCtx := log.Ctx(userCtx).With().Str("method", "internalAPI.setRole").Logger().WithContext(userCtx)
 
-	defer func() {
-		ctx.SetUserContext(context.WithCtx(methodCtx, MethodCallMeta{
-
-			Err:      err,
-			Method:   "setrole",
-			Request:  &request,
-			Response: &response,
-			Service:  "internalapi",
-		}))
-	}()
 	if requestBase.Params != nil {
 		if err = json.Unmarshal(requestBase.Params, &request); err != nil {
 			return makeErrorResponseJsonRPC(requestBase.ID, parseError, "request body could not be decoded: "+err.Error(), nil)
@@ -41,7 +29,6 @@ func (http *httpInternalAPI) setRole(ctx *fiber.Ctx, requestBase baseJsonRPC) (r
 	if requestBase.Version != Version {
 		return makeErrorResponseJsonRPC(requestBase.ID, parseError, "incorrect protocol version: "+requestBase.Version, nil)
 	}
-
 	err = http.svc.SetRole(methodCtx, request.UserID, request.Role)
 	if err != nil {
 		if http.errorHandler != nil {
@@ -60,31 +47,19 @@ func (http *httpInternalAPI) setRole(ctx *fiber.Ctx, requestBase baseJsonRPC) (r
 	if responseBase.Result, err = json.Marshal(response); err != nil {
 		return makeErrorResponseJsonRPC(requestBase.ID, parseError, "response body could not be encoded: "+err.Error(), nil)
 	}
-
 	return
 }
 func (http *httpInternalAPI) serveGetRole(ctx *fiber.Ctx) (err error) {
 	return http._serveMethod(ctx, "getrole", http.getRole)
 }
-func (http *httpInternalAPI) getRole(ctx *fiber.Ctx, requestBase baseJsonRPC) (responseBase *baseJsonRPC) {
+func (http *httpInternalAPI) getRole(userCtx context.Context, ftx *fiber.Ctx, requestBase baseJsonRPC) (responseBase *baseJsonRPC) {
 
 	var err error
 	var request requestInternalAPIGetRole
 	var response responseInternalAPIGetRole
 
-	methodCtx := ctx.UserContext()
-	methodCtx = log.Ctx(methodCtx).With().Str("method", "internalAPI.getRole").Logger().WithContext(methodCtx)
+	methodCtx := log.Ctx(userCtx).With().Str("method", "internalAPI.getRole").Logger().WithContext(userCtx)
 
-	defer func() {
-		ctx.SetUserContext(context.WithCtx(methodCtx, MethodCallMeta{
-
-			Err:      err,
-			Method:   "getrole",
-			Request:  &request,
-			Response: &response,
-			Service:  "internalapi",
-		}))
-	}()
 	if requestBase.Params != nil {
 		if err = json.Unmarshal(requestBase.Params, &request); err != nil {
 			return makeErrorResponseJsonRPC(requestBase.ID, parseError, "request body could not be decoded: "+err.Error(), nil)
@@ -93,7 +68,6 @@ func (http *httpInternalAPI) getRole(ctx *fiber.Ctx, requestBase baseJsonRPC) (r
 	if requestBase.Version != Version {
 		return makeErrorResponseJsonRPC(requestBase.ID, parseError, "incorrect protocol version: "+requestBase.Version, nil)
 	}
-
 	response.Role, err = http.svc.GetRole(methodCtx, request.UserID)
 	if err != nil {
 		if http.errorHandler != nil {
@@ -112,7 +86,6 @@ func (http *httpInternalAPI) getRole(ctx *fiber.Ctx, requestBase baseJsonRPC) (r
 	if responseBase.Result, err = json.Marshal(response); err != nil {
 		return makeErrorResponseJsonRPC(requestBase.ID, parseError, "response body could not be encoded: "+err.Error(), nil)
 	}
-
 	return
 }
 func (http *httpInternalAPI) _serveMethod(ctx *fiber.Ctx, methodName string, methodHandler methodJsonRPC) (err error) {
@@ -134,88 +107,9 @@ func (http *httpInternalAPI) _serveMethod(ctx *fiber.Ctx, methodName string, met
 	if method != "" && method != methodName {
 		return sendResponse(ctx, makeErrorResponseJsonRPC(request.ID, methodNotFoundError, "invalid method "+methodNameOrigin, nil))
 	}
-	response = methodHandler(ctx, request)
+	response = methodHandler(ctx.UserContext(), ctx, request)
 	if response != nil {
 		return sendResponse(ctx, response)
 	}
 	return
-}
-func (http *httpInternalAPI) doBatch(ctx *fiber.Ctx, requests []baseJsonRPC) (responses jsonrpcResponses) {
-
-	if len(requests) > http.maxBatchSize {
-		responses.append(makeErrorResponseJsonRPC(nil, invalidRequestError, "batch size exceeded", nil))
-		return
-	}
-	if strings.EqualFold(ctx.Get("X-Sync-On"), "true") {
-		for _, request := range requests {
-			response := http.doSingleBatch(ctx, request)
-			if request.ID != nil {
-				responses.append(response)
-			}
-		}
-		return
-	}
-	var wg sync.WaitGroup
-	batchSize := http.maxParallelBatch
-	if len(requests) < batchSize {
-		batchSize = len(requests)
-	}
-	callCh := make(chan baseJsonRPC, batchSize)
-	responses = make(jsonrpcResponses, 0, len(requests))
-	for i := 0; i < batchSize; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for request := range callCh {
-				response := http.doSingleBatch(ctx, request)
-				if request.ID != nil {
-					responses.append(response)
-				}
-			}
-		}()
-	}
-	for idx := range requests {
-		callCh <- requests[idx]
-	}
-	close(callCh)
-	wg.Wait()
-	return
-}
-func (http *httpInternalAPI) serveBatch(ctx *fiber.Ctx) (err error) {
-
-	var single bool
-	var requests []baseJsonRPC
-	methodHTTP := ctx.Method()
-	if methodHTTP != fiber.MethodPost {
-		ctx.Response().SetStatusCode(fiber.StatusMethodNotAllowed)
-		if _, err = ctx.WriteString("only POST method supported"); err != nil {
-			return
-		}
-		return
-	}
-	if err = json.Unmarshal(ctx.Body(), &requests); err != nil {
-		var request baseJsonRPC
-		if err = json.Unmarshal(ctx.Body(), &request); err != nil {
-			return sendResponse(ctx, makeErrorResponseJsonRPC([]byte("\"0\""), parseError, "request body could not be decoded: "+err.Error(), nil))
-		}
-		single = true
-		requests = append(requests, request)
-	}
-	if single {
-		return sendResponse(ctx, http.doSingleBatch(ctx, requests[0]))
-	}
-	return sendResponse(ctx, http.doBatch(ctx, requests))
-}
-func (http *httpInternalAPI) doSingleBatch(ctx *fiber.Ctx, request baseJsonRPC) (response *baseJsonRPC) {
-
-	methodNameOrigin := request.Method
-	method := strings.ToLower(request.Method)
-	switch method {
-	case "setrole":
-		return http.setRole(ctx, request)
-	case "getrole":
-		return http.getRole(ctx, request)
-	default:
-		return makeErrorResponseJsonRPC(request.ID, methodNotFoundError, "invalid method '"+methodNameOrigin+"'", nil)
-	}
 }

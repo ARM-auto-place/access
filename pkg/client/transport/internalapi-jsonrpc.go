@@ -3,10 +3,10 @@ package transport
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/ARM-auto-place/access/pkg/client/transport/jsonrpc"
 	"github.com/google/uuid"
+	errors "github.com/pkg/errors"
 )
 
 type ClientInternalAPI struct {
@@ -31,7 +31,7 @@ func (cli *ClientInternalAPI) SetRole(ctx context.Context, userID uuid.UUID, rol
 		if cli.errorDecoder != nil {
 			err = cli.errorDecoder(rpcResponse.Error.Raw())
 		} else {
-			err = fmt.Errorf(rpcResponse.Error.Message)
+			err = errors.New(rpcResponse.Error.Message)
 		}
 		return
 	}
@@ -60,7 +60,7 @@ func (cli *ClientInternalAPI) ReqSetRole(ctx context.Context, callback retIntern
 					if cli.errorDecoder != nil {
 						err = cli.errorDecoder(rpcResponse.Error.Raw())
 					} else {
-						err = fmt.Errorf(rpcResponse.Error.Message)
+						err = errors.New(rpcResponse.Error.Message)
 					}
 				} else {
 					err = rpcResponse.GetObject(&_response)
@@ -84,7 +84,7 @@ func (cli *ClientInternalAPI) GetRole(ctx context.Context, userID uuid.UUID) (ro
 		if cli.errorDecoder != nil {
 			err = cli.errorDecoder(rpcResponse.Error.Raw())
 		} else {
-			err = fmt.Errorf(rpcResponse.Error.Message)
+			err = errors.New(rpcResponse.Error.Message)
 		}
 		return
 	}
@@ -110,7 +110,7 @@ func (cli *ClientInternalAPI) ReqGetRole(ctx context.Context, callback retIntern
 					if cli.errorDecoder != nil {
 						err = cli.errorDecoder(rpcResponse.Error.Raw())
 					} else {
-						err = fmt.Errorf(rpcResponse.Error.Message)
+						err = errors.New(rpcResponse.Error.Message)
 					}
 				} else {
 					err = rpcResponse.GetObject(&_response)
