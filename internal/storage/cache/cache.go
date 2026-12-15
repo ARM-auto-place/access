@@ -1,6 +1,7 @@
 package cache
 
 import (
+	"context"
 	"fmt"
 	"sync"
 	"time"
@@ -8,7 +9,8 @@ import (
 	"github.com/ARM-auto-place/access/internal/config"
 	"github.com/ARM-auto-place/access/internal/models"
 	commonErrors "github.com/ARM-auto-place/access/internal/models/errors"
-	"github.com/dgraph-io/ristretto/v2"
+	libcache "github.com/ARM-auto-place/libs/pkg/cache"
+	libconfig "github.com/ARM-auto-place/libs/pkg/config"
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 )
@@ -17,7 +19,7 @@ type RoleCache struct {
 	mu               sync.Mutex
 	logger           zerolog.Logger
 	cfg              config.CacheConfig
-	active, building *ristretto.Cache[string, string]
+	active, building *libcache.RistrettoCache[string]
 	dirty            map[uuid.UUID]struct{}
 	snapshotExpires  time.Time
 	generation       uint64
@@ -48,8 +50,12 @@ func NewRoleCache(logger zerolog.Logger, cfg config.CacheConfig) (*RoleCache, er
 	}
 	return c, nil
 }
-func (c *RoleCache) newCache() (*ristretto.Cache[string, string], error) {
-	return ristretto.NewCache(&ristretto.Config[string, string]{NumCounters: c.cfg.NumCounters, MaxCost: c.cfg.MaxCost, BufferItems: c.cfg.BufferItems, IgnoreInternalCost: false})
+func (c *RoleCache) newCache() (*libcache.RistrettoCache[string], error) {
+	return libcache.NewRistrettoCache[string](&libconfig.Config{
+		NumCounters: c.cfg.NumCounters,
+		MaxCost:     c.cfg.MaxCost,
+		BufferItems: c.cfg.BufferItems,
+	})
 }
 func (c *RoleCache) GetRole(id uuid.UUID) (string, bool, uint64) {
 	c.mu.Lock()
@@ -57,16 +63,20 @@ func (c *RoleCache) GetRole(id uuid.UUID) (string, bool, uint64) {
 	if c.closed {
 		return "", false, c.generation
 	}
-	role, ok := c.active.Get(id.String())
-	return role, ok, c.generation
+	role, err := c.active.Get(context.Background(), id.String())
+	if err != nil {
+		return "", false, c.generation
+	}
+	return *role, true, c.generation
 }
-func (c *RoleCache) put(target *ristretto.Cache[string, string], id uuid.UUID, role string, ttl time.Duration) {
+func (c *RoleCache) put(target *libcache.RistrettoCache[string], id uuid.UUID, role string, ttl time.Duration) {
 	key := id.String()
-	target.Del(key)
+	target.Remove(key)
 	target.Wait()
+
 	if ttl > 0 {
-		if !target.SetWithTTL(key, role, roleCost(role), ttl) {
-			c.logger.Debug().Msg("role cache write dropped")
+		if err := target.Set(context.Background(), key, role, ttl); err != nil {
+			c.logger.Debug().Err(err).Msg("role cache write dropped")
 		}
 		target.Wait()
 	}
@@ -96,7 +106,6 @@ func (c *RoleCache) SetRole(id uuid.UUID, role string) {
 	}
 }
 
-// здесь считаем вес записи, пока не особо разобрался как это работает
 func roleCost(role string) int64 {
 	return int64(len(role)) + 36 + 32
 }
@@ -108,7 +117,7 @@ func (c *RoleCache) DeleteRole(id uuid.UUID) {
 		return
 	}
 	key := id.String()
-	c.active.Del(key)
+	c.active.Remove(key)
 	c.active.Wait()
 	if c.building != nil {
 		if _, ok := c.dirty[id]; !ok && len(c.dirty) >= c.cfg.RefreshMaxDirtyUsers {
@@ -116,7 +125,7 @@ func (c *RoleCache) DeleteRole(id uuid.UUID) {
 			return
 		}
 		c.dirty[id] = struct{}{}
-		c.building.Del(key)
+		c.building.Remove(key)
 		c.building.Wait()
 	}
 }
@@ -151,7 +160,10 @@ func (c *RoleCache) AddBatch(batch []models.UserRole) error {
 	}
 	for _, item := range batch {
 		if _, dirty := c.dirty[item.UserID]; !dirty {
-			c.building.SetWithTTL(item.UserID.String(), item.Role, roleCost(item.Role), ttl)
+			if err := c.building.Set(context.Background(), item.UserID.String(),
+				item.Role, ttl); err != nil {
+				return err
+			}
 		}
 	}
 	c.building.Wait()
